@@ -919,6 +919,13 @@ function runPlanner() {
       state.activeRouteIndex = 0;
       renderRouteResult();
       $("#routeSection").scrollIntoView({ behavior: "smooth", block: "start" });
+    } catch (error) {
+      console.error(error);
+      $("#routeSection").innerHTML = `<div class="no-route">
+        <h3>Planner hit an unexpected structure</h3>
+        <p>The reaction search stopped before producing a route. Try a preset compound or simplify one drawing, then run it again.</p>
+      </div>`;
+      toast("Planner stopped on an unexpected structure.");
     } finally {
       button.disabled = false;
       button.querySelector("span").textContent = "Find synthesis path";

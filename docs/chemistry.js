@@ -794,7 +794,12 @@ export function generateTransformations(input) {
   function add({ name, course, reagents, note, caution = "", priority = 1 }, mutate) {
     const mol = cloneMolecule(input);
     mol.name = "Intermediate";
-    const changed = mutate(mol) ?? [];
+    let changed;
+    try {
+      changed = mutate(mol) ?? [];
+    } catch {
+      return;
+    }
     if (!mol.atoms.length) return;
     const issues = valenceIssues(mol).filter((issue) => !issue.includes("disconnected"));
     if (issues.length) return;
@@ -1824,7 +1829,14 @@ export function generateTransformations(input) {
           priority: 0.95
         },
         (mol) => {
-          removeSubtreeBeyond(mol, hetero.id, neighbors(mol, hetero.id).find(({ atom }) => atom.id !== carbon.id).atom.id);
+          const alkoxyCarbon = neighbors(mol, hetero.id).find(({ atom }) => atom.id !== carbon.id).atom;
+          const cyclic = componentIds(mol, alkoxyCarbon.id, [hetero.id, alkoxyCarbon.id]).has(carbon.id);
+          if (cyclic) {
+            removeBond(mol, hetero.id, alkoxyCarbon.id);
+            const alcohol = attachAtom(mol, alkoxyCarbon.id, "O", 1);
+            return [carbon.id, hetero.id, alkoxyCarbon.id, alcohol.id];
+          }
+          removeSubtreeBeyond(mol, hetero.id, alkoxyCarbon.id);
           return [carbon.id, hetero.id];
         }
       );
@@ -1838,6 +1850,12 @@ export function generateTransformations(input) {
         },
         (mol) => {
           const alkoxyCarbon = neighbors(mol, hetero.id).find(({ atom }) => atom.id !== carbon.id).atom;
+          const cyclic = componentIds(mol, alkoxyCarbon.id, [hetero.id, alkoxyCarbon.id]).has(carbon.id);
+          if (cyclic) {
+            removeBond(mol, carbon.id, hetero.id);
+            bondBetween(mol, carbon.id, oxygen.id).order = 1;
+            return [carbon.id, oxygen.id, hetero.id, alkoxyCarbon.id];
+          }
           removeSubtreeBeyond(mol, hetero.id, alkoxyCarbon.id);
           removeAtom(mol, hetero.id);
           bondBetween(mol, carbon.id, oxygen.id).order = 1;
@@ -1854,6 +1872,13 @@ export function generateTransformations(input) {
         },
         (mol) => {
           const alkoxyCarbon = neighbors(mol, hetero.id).find(({ atom }) => atom.id !== carbon.id).atom;
+          const cyclic = componentIds(mol, alkoxyCarbon.id, [hetero.id, alkoxyCarbon.id]).has(carbon.id);
+          if (cyclic) {
+            removeBond(mol, hetero.id, alkoxyCarbon.id);
+            atomById(mol, hetero.id).el = "N";
+            const alcohol = attachAtom(mol, alkoxyCarbon.id, "O", 1);
+            return [carbon.id, hetero.id, alkoxyCarbon.id, alcohol.id];
+          }
           removeSubtreeBeyond(mol, hetero.id, alkoxyCarbon.id);
           atomById(mol, hetero.id).el = "N";
           return [carbon.id, hetero.id];
@@ -1870,8 +1895,13 @@ export function generateTransformations(input) {
           },
           (mol) => {
             const alkoxyCarbon = neighbors(mol, hetero.id).find(({ atom }) => atom.id !== carbon.id).atom;
-            removeSubtreeBeyond(mol, hetero.id, alkoxyCarbon.id);
-            removeAtom(mol, hetero.id);
+            const cyclic = componentIds(mol, alkoxyCarbon.id, [hetero.id, alkoxyCarbon.id]).has(carbon.id);
+            if (cyclic) {
+              removeBond(mol, carbon.id, hetero.id);
+            } else {
+              removeSubtreeBeyond(mol, hetero.id, alkoxyCarbon.id);
+              removeAtom(mol, hetero.id);
+            }
             bondBetween(mol, carbon.id, oxygen.id).order = 1;
             const first = attachAlkyl(mol, carbon.id, option.carbons);
             const second = attachAlkyl(mol, carbon.id, option.carbons);
@@ -2040,7 +2070,20 @@ export function generateTransformations(input) {
         priority: 1
       },
       (mol) => {
-        for (const { atom: oxygen } of oxygens) removeSubtreeBeyond(mol, atom.id, oxygen.id);
+        const removeIds = new Set();
+        for (const { atom: oxygen } of oxygens) {
+          const stack = [oxygen.id];
+          while (stack.length) {
+            const id = stack.pop();
+            if (id === atom.id || removeIds.has(id)) continue;
+            removeIds.add(id);
+            for (const { atom: neighbor } of neighbors(mol, id)) {
+              if (neighbor.id !== atom.id && !removeIds.has(neighbor.id)) stack.push(neighbor.id);
+            }
+          }
+        }
+        mol.atoms = mol.atoms.filter((item) => !removeIds.has(item.id));
+        mol.bonds = mol.bonds.filter((bond) => !removeIds.has(bond.a) && !removeIds.has(bond.b));
         const carbonylOxygen = attachAtom(mol, atom.id, "O", 2);
         return [atom.id, carbonylOxygen.id];
       }
@@ -2457,6 +2500,9 @@ export function findSynthesisRoutes(start, target, options = {}) {
   const bestDepth = new Map();
   let expansions = 0;
   let closest = null;
+  const deadline = started + (options.timeLimitMs ?? 7000);
+  let alternativeDeadline = Infinity;
+  let alternativeExpansionLimit = Infinity;
 
   const initial = {
     molecule: cloneMolecule(start),
@@ -2469,7 +2515,10 @@ export function findSynthesisRoutes(start, target, options = {}) {
   closest = initial;
 
   while (heap.size && expansions < maxExpansions && routes.length < maxRoutes) {
+    if (performance.now() > deadline) break;
+    if (routes.length && (performance.now() > alternativeDeadline || expansions > alternativeExpansionLimit)) break;
     const node = heap.pop();
+    if (routes.length && node.depth > routes[0].length + 1) break;
     const similarity = moleculeSimilarity(node.molecule, target);
     if (!closest || similarity < moleculeSimilarity(closest.molecule, target)) closest = node;
 
@@ -2478,6 +2527,10 @@ export function findSynthesisRoutes(start, target, options = {}) {
       if (!routeKeys.has(key)) {
         routeKeys.add(key);
         routes.push(node.steps);
+        if (routes.length === 1 && maxRoutes > 1) {
+          alternativeDeadline = Math.min(deadline, performance.now() + (options.alternativeTimeMs ?? 900));
+          alternativeExpansionLimit = expansions + (options.alternativeExpansions ?? 350);
+        }
       }
       continue;
     }
