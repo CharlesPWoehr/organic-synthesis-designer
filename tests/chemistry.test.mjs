@@ -32,8 +32,8 @@ test("every featured example reaches the exact target graph", () => {
   for (const example of EXAMPLE_ROUTES) {
     const start = presetById(example.start);
     const target = presetById(example.target);
-    const result = findSynthesisRoutes(start, target, { maxDepth: 6, maxRoutes: 1 });
-    assert.equal(result.routes.length, 1, example.title);
+    const result = findSynthesisRoutes(start, target, { maxDepth: 6, maxRoutes: 3 });
+    assert.ok(result.routes.length >= 1, example.title);
     const final = result.routes[0].at(-1)?.molecule ?? start;
     assert.ok(isIsomorphic(final, target), example.title);
     for (const step of result.routes[0]) {
