@@ -2,29 +2,20 @@
 
 **Draw the start. Draw the target. Find the path.**
 
-OrgoPath Studio is a desktop-first organic synthesis designer built by Charles Woehr. It combines a hexagonal-lattice structure editor with a transparent Orgo I/II reaction-path planner.
+OrgoPath Studio is a desktop-first organic synthesis designer built by Charles Woehr. It combines a simple click-and-drag structure editor with a transparent Orgo I/II reaction-path planner.
 
 **Live demo:** https://charlespwoehr.github.io/organic-synthesis-designer/
 
 ## What it does
 
-- Draw starting and target compounds on side-by-side hexagonal lattice canvases.
-- Drag to build carbon skeletons at clean structure-editor angles.
-- Place/replace atoms, change bond orders, stamp rings, and attach common functional groups.
-- Load 40+ preset compounds or start from featured synthesis examples.
+- Draw starting and target compounds on two large side-by-side canvases — no side panels, one toolbar.
+- Click to place an atom, then keep clicking to grow the chain in that direction (a dashed preview shows where the next atom lands), or drag to sketch a whole skeleton. Bonds snap to clean angles.
+- Pick an element and click an atom to replace it; click a bond to cycle its order; stamp rings and attach common functional groups; right-click to delete.
+- Load 40+ preset compounds from the dropdown under either canvas, or copy the starting compound to the target and edit what changes.
 - See formula, molecular weight, degrees of unsaturation, detected functional groups, and valence warnings update live.
 - Search for a synthesis route using only named Orgo I and Orgo II transformations.
 - Inspect each intermediate with reagents, course level, rationale, and selectivity cautions.
 - Compare up to three routes, copy a text summary, or download route JSON.
-
-## Featured examples
-
-- Butan-1-ol → butanoic acid
-- Benzene → aniline
-- Acetylene → butan-2-one
-- 1-Bromobutane → pentanoic acid
-- Ethanol → ethylamine
-- Cyclohexene → cyclohexanol
 
 ## How the planner works
 
@@ -58,9 +49,9 @@ node --test tests/chemistry.test.mjs
 
 ```text
 docs/
-  index.html      Desktop application shell
-  styles.css      Responsive desktop-first interface
-  app.js          Hexagonal editor, presets, route rendering
+  index.html      Application shell
+  styles.css      Responsive single-column interface
+  app.js          Structure editor, presets, route rendering
   chemistry.js    Molecular graph, reaction rules, route search
 tests/
   chemistry.test.mjs

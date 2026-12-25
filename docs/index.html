@@ -3,9 +3,9 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="OrgoPath Studio is a desktop-first organic synthesis designer with a hexagonal molecule editor and an Orgo I/II reaction-path planner.">
+  <meta name="description" content="OrgoPath Studio is an organic synthesis designer with a simple structure editor and an Orgo I/II reaction-path planner.">
   <title>OrgoPath Studio | Organic Synthesis Designer</title>
-  <link rel="stylesheet" href="styles.css?v=responsive-layout-1">
+  <link rel="stylesheet" href="styles.css?v=simple-editor-1">
 </head>
 <body>
   <div class="app-shell">
@@ -27,60 +27,50 @@
     </header>
 
     <main class="layout">
-      <aside class="left-rail" aria-label="Drawing tools and compound library">
-        <section class="rail-card">
-          <div class="section-heading">
-            <span class="eyebrow">Step 1–2</span>
-            <h2>Draw compounds</h2>
-            <p>Select a canvas, then use the hexagonal lattice like a structure editor.</p>
+      <div class="title-row">
+        <h1>Draw the start. Draw the target. Find the path.</h1>
+        <p>Routes use only named Orgo I and Orgo II transformations, with reagents and reasoning for every step.</p>
+      </div>
+
+      <section class="toolbar" aria-label="Drawing toolbar">
+        <div class="toolbar-row">
+          <div class="tool-group" role="toolbar" aria-label="Drawing tools">
+            <button type="button" class="tool-button active" data-tool="draw" title="Draw atoms and bonds (D)">✎ Draw</button>
+            <button type="button" class="tool-button" data-tool="ring" title="Stamp a ring (R)">⬡ Ring</button>
+            <button type="button" class="tool-button" data-tool="group" title="Attach a functional group (G)">–OH Group</button>
+            <button type="button" class="tool-button" data-tool="erase" title="Erase atoms or bonds (E)">⌫ Erase</button>
+            <button type="button" class="tool-button" data-tool="move" title="Move an atom, or drag empty space to move the whole compound (V)">✥ Move</button>
           </div>
 
-          <div class="active-editor-switch" role="group" aria-label="Active editor">
-            <button type="button" data-active-editor="start" class="active">Starting</button>
-            <button type="button" data-active-editor="target">Target</button>
+          <div class="toolbar-divider" aria-hidden="true"></div>
+
+          <div class="tool-group" role="group" aria-label="Bond order for the next bond">
+            <span class="toolbar-label">Bond</span>
+            <button type="button" class="bond-button active" data-bond-order="1" title="Single bond (1)">—</button>
+            <button type="button" class="bond-button" data-bond-order="2" title="Double bond (2)">=</button>
+            <button type="button" class="bond-button" data-bond-order="3" title="Triple bond (3)">≡</button>
           </div>
 
-          <div class="tool-grid" role="toolbar" aria-label="Molecule drawing tools">
-            <button type="button" class="tool active" data-tool="draw" title="Draw carbon chains (D)">
-              <span class="tool-icon">⌁</span><span>Draw</span><kbd>D</kbd>
-            </button>
-            <button type="button" class="tool" data-tool="atom" title="Place or replace atoms (A)">
-              <span class="tool-icon">O</span><span>Atom</span><kbd>A</kbd>
-            </button>
-            <button type="button" class="tool" data-tool="bond" title="Change bond order (B)">
-              <span class="tool-icon">═</span><span>Bond</span><kbd>B</kbd>
-            </button>
-            <button type="button" class="tool" data-tool="ring" title="Stamp a ring (R)">
-              <span class="tool-icon">⬡</span><span>Ring</span><kbd>R</kbd>
-            </button>
-            <button type="button" class="tool" data-tool="group" title="Attach a functional group (G)">
-              <span class="tool-icon">OH</span><span>Group</span><kbd>G</kbd>
-            </button>
-            <button type="button" class="tool" data-tool="move" title="Move atoms (V)">
-              <span class="tool-icon">✥</span><span>Move</span><kbd>V</kbd>
-            </button>
-            <button type="button" class="tool" data-tool="erase" title="Erase atoms or bonds (E)">
-              <span class="tool-icon">⌫</span><span>Erase</span><kbd>E</kbd>
-            </button>
+          <div class="toolbar-divider" aria-hidden="true"></div>
+
+          <div class="tool-group" role="group" aria-label="History">
+            <button type="button" class="tool-button" id="undoButton" title="Undo (Ctrl/⌘ Z)">↩ Undo</button>
+            <button type="button" class="tool-button" id="redoButton" title="Redo (Ctrl/⌘ Shift Z)">↪ Redo</button>
           </div>
 
-          <div class="tool-panel" id="atomPanel">
-            <label>Atom</label>
+          <label class="toggle-label" title="Show a C label on every carbon">
+            <input type="checkbox" id="carbonLabels">
+            <span>Carbon labels</span>
+          </label>
+        </div>
+
+        <div class="toolbar-row toolbar-options">
+          <div class="option-panel visible" id="elementPanel">
+            <span class="toolbar-label">Atom</span>
             <div class="chip-row" id="atomPalette"></div>
           </div>
-
-          <div class="tool-panel" id="bondPanel">
-            <label>Bond order</label>
-            <div class="segmented" id="bondPalette">
-              <button type="button" data-bond-order="1" class="active">Single</button>
-              <button type="button" data-bond-order="2">Double</button>
-              <button type="button" data-bond-order="3">Triple</button>
-              <button type="button" data-bond-order="cycle">Cycle</button>
-            </div>
-          </div>
-
-          <div class="tool-panel" id="ringPanel">
-            <label>Ring stamp</label>
+          <div class="option-panel" id="ringPanel">
+            <span class="toolbar-label">Ring</span>
             <div class="chip-row" id="ringPalette">
               <button type="button" data-ring="benzene" class="chip active">Benzene</button>
               <button type="button" data-ring="cyclohexane" class="chip">Cyclohexane</button>
@@ -88,9 +78,8 @@
               <button type="button" data-ring="cyclohexene" class="chip">Cyclohexene</button>
             </div>
           </div>
-
-          <div class="tool-panel" id="groupPanel">
-            <label>Functional-group stamp</label>
+          <div class="option-panel" id="groupPanel">
+            <span class="toolbar-label">Group</span>
             <div class="chip-row" id="groupPalette">
               <button type="button" data-group="OH" class="chip active">–OH</button>
               <button type="button" data-group="NH2" class="chip">–NH₂</button>
@@ -102,154 +91,99 @@
               <button type="button" data-group="COCH3" class="chip">–COCH₃</button>
             </div>
           </div>
-
-          <div class="editor-actions">
-            <button type="button" id="undoButton">Undo</button>
-            <button type="button" id="redoButton">Redo</button>
-            <button type="button" id="clearButton">Clear</button>
-            <label class="toggle-label">
-              <input type="checkbox" id="carbonLabels">
-              <span>Carbon labels</span>
-            </label>
-          </div>
-          <p class="hint" id="toolHint">Drag across lattice points to draw a carbon skeleton. Click a bond to cycle its order.</p>
-        </section>
-
-        <section class="rail-card compound-library">
-          <div class="section-heading compact">
-            <span class="eyebrow">Fast start</span>
-            <h2>Compound library</h2>
-            <p>Load a preset into the active canvas.</p>
-          </div>
-          <input id="presetSearch" type="search" placeholder="Search compounds…" aria-label="Search compound presets">
-          <div class="preset-list" id="presetList"></div>
-        </section>
-      </aside>
-
-      <section class="workspace" aria-label="Synthesis workspace">
-        <div class="hero-row">
-          <div>
-            <span class="eyebrow">Desktop synthesis bench</span>
-            <h1>Draw the start. Draw the target. Find the path.</h1>
-            <p>OrgoPath searches only named Orgo I and Orgo II transformations, then explains every reagent choice.</p>
-          </div>
-          <div class="example-strip" id="exampleStrip" aria-label="Example syntheses"></div>
+          <p class="tool-hint" id="toolHint"></p>
         </div>
+      </section>
 
-        <div class="editor-grid">
-          <article class="editor-card active" id="startCard" data-editor-card="start">
-            <header>
-              <div>
-                <span class="step-pill">1 · Starting compound</span>
-                <input class="compound-name" id="startName" value="Butan-1-ol" aria-label="Starting compound name">
-              </div>
-              <div class="formula-badge" id="startFormula">C₄H₁₀O</div>
-            </header>
-            <div class="canvas-wrap">
-              <svg id="startCanvas" class="molecule-canvas" viewBox="0 0 640 420" role="application" aria-label="Starting compound hexagonal structure editor"></svg>
-              <div class="canvas-tip">Hexagonal lattice · drag to draw</div>
+      <div class="editor-grid">
+        <article class="editor-card active" id="startCard" data-editor-card="start">
+          <header>
+            <div class="editor-heading">
+              <span class="step-pill">1 · Starting compound</span>
+              <input class="compound-name" id="startName" value="Butan-1-ol" aria-label="Starting compound name">
             </div>
-            <footer>
+            <div class="formula-badge" id="startFormula">C₄H₁₀O</div>
+          </header>
+          <div class="canvas-wrap">
+            <svg id="startCanvas" class="molecule-canvas" viewBox="0 0 640 340" role="application" aria-label="Starting compound structure editor"></svg>
+            <div class="canvas-empty" id="startEmpty" hidden>Click anywhere to place your first atom,<br>or load a compound below.</div>
+          </div>
+          <footer>
+            <div class="editor-meta">
               <div class="molecule-stats" id="startStats"></div>
               <div class="group-tags" id="startGroups"></div>
               <p class="validation" id="startValidation"></p>
-            </footer>
-          </article>
-
-          <div class="route-arrow" aria-hidden="true">
-            <button type="button" id="swapButton" title="Swap starting and target compounds">⇄</button>
-            <span>synthesis</span>
-          </div>
-
-          <article class="editor-card" id="targetCard" data-editor-card="target">
-            <header>
-              <div>
-                <span class="step-pill target">2 · Target compound</span>
-                <input class="compound-name" id="targetName" value="Butanoic acid" aria-label="Target compound name">
-              </div>
-              <div class="formula-badge" id="targetFormula">C₄H₈O₂</div>
-            </header>
-            <div class="canvas-wrap">
-              <svg id="targetCanvas" class="molecule-canvas" viewBox="0 0 640 420" role="application" aria-label="Target compound hexagonal structure editor"></svg>
-              <div class="canvas-tip">Click canvas to make it active</div>
             </div>
-            <footer>
+            <div class="editor-actions">
+              <select class="preset-select" id="startPreset" aria-label="Load a preset into the starting compound">
+                <option value="">Load compound…</option>
+              </select>
+              <button type="button" class="small-button" id="startTidy" title="Center and tidy this structure">Tidy</button>
+              <button type="button" class="small-button" id="startClear" title="Clear this canvas">Clear</button>
+            </div>
+          </footer>
+        </article>
+
+        <div class="route-arrow">
+          <button type="button" id="swapButton" title="Swap starting and target compounds">⇄</button>
+          <button type="button" id="copyButton" title="Copy the starting compound to the target, then edit the target">⧉</button>
+          <span>synthesis</span>
+        </div>
+
+        <article class="editor-card" id="targetCard" data-editor-card="target">
+          <header>
+            <div class="editor-heading">
+              <span class="step-pill target">2 · Target compound</span>
+              <input class="compound-name" id="targetName" value="Butanoic acid" aria-label="Target compound name">
+            </div>
+            <div class="formula-badge" id="targetFormula">C₄H₈O₂</div>
+          </header>
+          <div class="canvas-wrap">
+            <svg id="targetCanvas" class="molecule-canvas" viewBox="0 0 640 340" role="application" aria-label="Target compound structure editor"></svg>
+            <div class="canvas-empty" id="targetEmpty" hidden>Click anywhere to place your first atom,<br>or load a compound below.</div>
+          </div>
+          <footer>
+            <div class="editor-meta">
               <div class="molecule-stats" id="targetStats"></div>
               <div class="group-tags" id="targetGroups"></div>
               <p class="validation" id="targetValidation"></p>
-            </footer>
-          </article>
-        </div>
-
-        <section class="planner-bar" aria-label="Route planner controls">
-          <div class="difference-summary" id="differenceSummary"></div>
-          <div class="planner-controls">
-            <label>
-              Max steps
-              <select id="maxDepth">
-                <option value="4">4</option>
-                <option value="5">5</option>
-                <option value="6" selected>6</option>
-                <option value="7">7</option>
+            </div>
+            <div class="editor-actions">
+              <select class="preset-select" id="targetPreset" aria-label="Load a preset into the target compound">
+                <option value="">Load compound…</option>
               </select>
-            </label>
-            <button class="primary-button" id="findRouteButton" type="button">
-              <span>Find synthesis path</span>
-              <span aria-hidden="true">→</span>
-            </button>
-          </div>
-        </section>
+              <button type="button" class="small-button" id="targetTidy" title="Center and tidy this structure">Tidy</button>
+              <button type="button" class="small-button" id="targetClear" title="Clear this canvas">Clear</button>
+            </div>
+          </footer>
+        </article>
+      </div>
 
-        <section class="route-section" id="routeSection" aria-live="polite">
-          <div class="route-empty">
-            <div class="route-empty-icon">⬡</div>
-            <h2>Your route will appear here</h2>
-            <p>Try an example above, edit either structure, then run the planner. Each step shows the intermediate, reagents, course level, and why that reaction works.</p>
-          </div>
-        </section>
+      <section class="planner-bar" aria-label="Route planner controls">
+        <div class="difference-summary" id="differenceSummary"></div>
+        <div class="planner-controls">
+          <label>
+            Max steps
+            <select id="maxDepth">
+              <option value="4">4</option>
+              <option value="5">5</option>
+              <option value="6" selected>6</option>
+              <option value="7">7</option>
+            </select>
+          </label>
+          <button class="primary-button" id="findRouteButton" type="button">
+            <span>Find synthesis path</span>
+            <span aria-hidden="true">→</span>
+          </button>
+        </div>
       </section>
 
-      <aside class="right-rail" aria-label="Planner inspector">
-        <section class="rail-card inspector">
-          <span class="eyebrow">Inspector</span>
-          <h2 id="inspectorTitle">Route logic</h2>
-          <div id="inspectorContent">
-            <p>The planner compares carbon count, formula, functional groups, bond orders, and exact molecular graph structure.</p>
-            <ul class="check-list">
-              <li>Only Orgo I/II named reactions</li>
-              <li>Exact target graph match</li>
-              <li>Selectivity cautions included</li>
-              <li>No black-box reagent guesses</li>
-            </ul>
-          </div>
-        </section>
-
-        <section class="rail-card">
-          <span class="eyebrow">Drawing shortcuts</span>
-          <h2>Work faster</h2>
-          <dl class="shortcut-list">
-            <div><dt>D</dt><dd>Draw skeleton</dd></div>
-            <div><dt>A</dt><dd>Atom tool</dd></div>
-            <div><dt>B</dt><dd>Bond tool</dd></div>
-            <div><dt>R</dt><dd>Ring stamp</dd></div>
-            <div><dt>G</dt><dd>Group stamp</dd></div>
-            <div><dt>E</dt><dd>Erase</dd></div>
-            <div><dt>Ctrl/⌘ Z</dt><dd>Undo</dd></div>
-            <div><dt>Tab</dt><dd>Switch canvas</dd></div>
-          </dl>
-        </section>
-
-        <section class="rail-card safety-card">
-          <span class="eyebrow">Important</span>
-          <h2>Planning, not a procedure</h2>
-          <p>Routes are for learning and design. They omit quantities, purification, waste handling, and full hazard controls. Verify any real synthesis against a trusted procedure and institutional safety rules.</p>
-        </section>
-      </aside>
+      <section class="route-section" id="routeSection" aria-live="polite"></section>
     </main>
 
     <footer class="page-footer">
       <span>Built by Charles Woehr · Penn State Chemical Engineering</span>
-      <span>Hexagonal editor · Orgo I/II reaction graph · Exact structure matching</span>
+      <span>Routes are for learning and design, not a lab procedure — verify hazards and quantities before any real synthesis.</span>
     </footer>
   </div>
 
@@ -273,16 +207,18 @@
       <button type="button" class="icon-button" data-close-dialog aria-label="Close help">×</button>
     </div>
     <div class="help-grid">
-      <article><strong>Draw a skeleton</strong><p>With Draw selected, press on a lattice point and drag through neighboring points. Each segment becomes a C–C bond at a clean 60° lattice angle.</p></article>
-      <article><strong>Add heteroatoms</strong><p>Choose Atom, pick O, N, Br, or another element, then click a lattice point or an existing atom to replace it.</p></article>
-      <article><strong>Change bond order</strong><p>Click any bond with Draw or Bond selected to cycle single → double → triple. Aromatic ring bonds stay aromatic.</p></article>
-      <article><strong>Stamp rings/groups</strong><p>Ring stamps place benzene or cycloalkanes. Group stamps attach –OH, –CO₂H, –C≡N, and other common groups to the atom you click.</p></article>
-      <article><strong>Fix mistakes</strong><p>Erase removes atoms or bonds. Move drags atoms between lattice points. Undo/redo works separately for each canvas.</p></article>
-      <article><strong>Read validation</strong><p>Formula, molecular weight, DBE, detected functional groups, and valence warnings update after every edit.</p></article>
+      <article><strong>Build a chain by clicking</strong><p>Click empty space to place an atom. A dashed preview then follows your mouse — click again to add the next atom in that direction, and keep clicking to grow the chain. Press Esc or click the highlighted atom to stop.</p></article>
+      <article><strong>Or drag</strong><p>Drag from any atom to pull out a new bond, or drag across the canvas to sketch a whole chain in one motion. Bonds snap to clean angles automatically.</p></article>
+      <article><strong>Change an atom</strong><p>Pick an element in the toolbar (O, N, Br…), then click an atom to turn it into that element. Dragging from an atom instead attaches the new element to it.</p></article>
+      <article><strong>Bond orders</strong><p>Choose —, =, or ≡ in the toolbar for the next bond you draw, or simply click an existing bond to cycle single → double → triple.</p></article>
+      <article><strong>Rings and groups</strong><p>Ring stamps a benzene or cycloalkane ring where you click (click an atom to fuse the ring onto it). Group attaches –OH, –CO₂H, –C≡N and friends to the atom you click.</p></article>
+      <article><strong>Fix mistakes</strong><p>Right-click anything to delete it, use Erase to click or drag over atoms and bonds, Delete removes the highlighted atom, and Ctrl/⌘ Z undoes. Tidy re-centers a structure that drifted off.</p></article>
+      <article><strong>Start from a known compound</strong><p>Use “Load compound…” under either canvas to drop in a preset, then edit it. The ⧉ button copies your starting compound to the target so you only have to change what differs.</p></article>
+      <article><strong>Shortcuts</strong><p>D draw · R ring · G group · E erase · V move · 1/2/3 bond order · Esc stop extending · Ctrl/⌘ Z undo.</p></article>
     </div>
   </dialog>
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
-  <script type="module" src="app.js"></script>
+  <script type="module" src="app.js?v=simple-editor-1"></script>
 </body>
 </html>

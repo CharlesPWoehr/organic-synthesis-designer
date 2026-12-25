@@ -1,6 +1,5 @@
 import {
   ELEMENTS,
-  EXAMPLE_ROUTES,
   PRESETS,
   REACTION_LIBRARY,
   addAtom,
@@ -8,7 +7,6 @@ import {
   attachGroup,
   atomById,
   bondBetween,
-  canonicalKey,
   cloneMolecule,
   degreesUnsaturation,
   describeDifference,
@@ -25,45 +23,41 @@ import {
 } from "./chemistry.js";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
-const VIEW = { width: 640, height: 420 };
-const LATTICE = { originX: 52, originY: 46, dx: 40, dy: 34.64 };
+const VIEW = { width: 640, height: 340 };
+const BOND_LENGTH = 62;
+const ANGLE_STEP = Math.PI / 6; // bonds snap to clean 30° directions
 
 const state = {
   activeEditor: "start",
   tool: "draw",
-  atom: "O",
-  bondOrder: "1",
+  element: "C",
+  bondOrder: 1,
   ring: "benzene",
   group: "OH",
   carbonLabels: false,
   editors: {
-    start: { molecule: presetById("butan-1-ol"), undo: [], redo: [], selectedAtomId: null },
-    target: { molecule: presetById("butanoic-acid"), undo: [], redo: [], selectedAtomId: null }
+    start: { molecule: presetById("butan-1-ol"), undo: [], redo: [], selectedAtomId: null, nameCustom: false },
+    target: { molecule: presetById("butanoic-acid"), undo: [], redo: [], selectedAtomId: null, nameCustom: false }
   },
   routeResult: null,
   activeRouteIndex: 0,
-  drag: null
+  drag: null,
+  hover: null // { editorKey, point } — drives the ghost preview
 };
 
 const $ = (selector) => document.querySelector(selector);
 const $$ = (selector) => [...document.querySelectorAll(selector)];
 
 const toolHints = {
-  draw: "Drag across lattice points to draw a carbon skeleton. Click a bond to cycle its order.",
-  atom: "Pick an element, then click a lattice point to place it or click an atom to replace it. With an atom selected, click a neighboring point to attach it.",
-  bond: "Click a bond to apply the selected order, or click two atoms to connect them.",
-  ring: "Click the canvas to stamp the selected ring onto the hexagonal lattice.",
-  group: "Click an atom to attach the selected functional group.",
-  move: "Drag an atom to another lattice point. Bonds follow automatically.",
-  erase: "Click an atom or bond to erase it."
+  draw: "Click to place an atom, then keep clicking to grow the chain in that direction. Drag to sketch. Click a bond to change its order.",
+  ring: "Click to stamp the ring. Click an atom to fuse the ring onto it.",
+  group: "Click an atom to attach the group to it.",
+  erase: "Click or drag over atoms and bonds to erase them. Right-click also deletes, with any tool.",
+  move: "Drag an atom to move it, or drag empty space to move the whole compound."
 };
 
 function editor(key = state.activeEditor) {
   return state.editors[key];
-}
-
-function cloneForHistory(molecule) {
-  return cloneMolecule(molecule);
 }
 
 function moleculeChanged(before, after) {
@@ -74,27 +68,39 @@ function pushHistory(key, before) {
   const item = editor(key);
   if (!moleculeChanged(before, item.molecule)) return false;
   item.undo.push(before);
-  if (item.undo.length > 70) item.undo.shift();
+  if (item.undo.length > 80) item.undo.shift();
   item.redo = [];
   return true;
 }
 
-function commit(key, mutator) {
+// Manual edits make a preset's name stale; fall back to a generic name
+// unless the user typed their own.
+function markEdited(key) {
   const item = editor(key);
-  const before = cloneForHistory(item.molecule);
-  mutator(item.molecule);
-  if (pushHistory(key, before)) {
-    renderAll();
-    return true;
+  if (!item.nameCustom) {
+    item.molecule.name = key === "start" ? "Starting compound" : "Target compound";
   }
-  return false;
+}
+
+function centerMolecule(molecule) {
+  if (!molecule.atoms.length) return;
+  const xs = molecule.atoms.map((atom) => atom.x);
+  const ys = molecule.atoms.map((atom) => atom.y);
+  const dx = VIEW.width / 2 - (Math.min(...xs) + Math.max(...xs)) / 2;
+  const dy = VIEW.height / 2 - (Math.min(...ys) + Math.max(...ys)) / 2;
+  for (const atom of molecule.atoms) {
+    atom.x += dx;
+    atom.y += dy;
+  }
 }
 
 function setMolecule(key, molecule, { record = true } = {}) {
   const item = editor(key);
-  const before = cloneForHistory(item.molecule);
+  const before = cloneMolecule(item.molecule);
   item.molecule = cloneMolecule(molecule);
+  centerMolecule(item.molecule);
   item.selectedAtomId = null;
+  item.nameCustom = false;
   if (record) pushHistory(key, before);
   renderAll();
 }
@@ -129,30 +135,22 @@ function svgElement(name, attributes = {}) {
   return element;
 }
 
-function latticePoints() {
-  const points = [];
-  for (let row = 0; row < 11; row += 1) {
-    const y = LATTICE.originY + row * LATTICE.dy;
-    const offset = row % 2 ? LATTICE.dx / 2 : 0;
-    for (let col = 0; col < 14; col += 1) {
-      const x = LATTICE.originX + offset + col * LATTICE.dx;
-      if (x <= VIEW.width - 34 && y <= VIEW.height - 30) points.push({ x, y, row, col });
-    }
-  }
-  return points;
+function clampPoint(point, margin = 30) {
+  return {
+    x: Math.max(margin, Math.min(VIEW.width - margin, point.x)),
+    y: Math.max(margin, Math.min(VIEW.height - margin, point.y))
+  };
 }
 
-function snapToLattice(point) {
-  let best = null;
-  let bestDistance = Infinity;
-  for (const candidate of latticePoints()) {
-    const distance = Math.hypot(candidate.x - point.x, candidate.y - point.y);
-    if (distance < bestDistance) {
-      best = candidate;
-      bestDistance = distance;
-    }
-  }
-  return { ...best, distance: bestDistance };
+// The point where the next atom would land: one bond length from `from`,
+// in the direction of `toward`, snapped to a clean angle.
+function ghostEndpoint(from, toward) {
+  const rawAngle = Math.atan2(toward.y - from.y, toward.x - from.x);
+  const angle = Math.round(rawAngle / ANGLE_STEP) * ANGLE_STEP;
+  return clampPoint({
+    x: from.x + Math.cos(angle) * BOND_LENGTH,
+    y: from.y + Math.sin(angle) * BOND_LENGTH
+  });
 }
 
 function fitTransform(molecule) {
@@ -169,29 +167,6 @@ function fitTransform(molecule) {
   const centerX = (minX + maxX) / 2;
   const centerY = (minY + maxY) / 2;
   return `translate(${VIEW.width / 2} ${VIEW.height / 2}) scale(${scale}) translate(${-centerX} ${-centerY})`;
-}
-
-function drawHexBackground(svg, patternId) {
-  const defs = svgElement("defs");
-  const pattern = svgElement("pattern", {
-    id: patternId,
-    width: 40,
-    height: 69.28,
-    patternUnits: "userSpaceOnUse"
-  });
-  const path = svgElement("path", {
-    d: "M20 0 L40 11.55 L40 34.64 L20 46.19 L0 34.64 L0 11.55 Z M20 46.19 L40 57.74 L40 80.83 L20 92.38 L0 80.83 L0 57.74 Z",
-    fill: "none",
-    stroke: "#e7dcc8",
-    "stroke-width": 1
-  });
-  pattern.append(path);
-  defs.append(pattern);
-  svg.append(defs);
-  svg.append(svgElement("rect", { x: 0, y: 0, width: VIEW.width, height: VIEW.height, fill: `url(#${patternId})` }));
-  for (const point of latticePoints()) {
-    svg.append(svgElement("circle", { cx: point.x, cy: point.y, r: 2.1, class: "lattice-point" }));
-  }
 }
 
 function bondLineCoordinates(a, b, offset = 0, shorten = 0) {
@@ -216,19 +191,30 @@ function atomNeedsLabel(atom, molecule, carbonLabels) {
   return neighbors(molecule, atom.id).length === 0;
 }
 
+function ringVertices(center, ringType) {
+  const size = ringType === "cyclopentane" ? 5 : 6;
+  const radius = size === 5 ? 54 : BOND_LENGTH;
+  const points = [];
+  for (let i = 0; i < size; i += 1) {
+    const angle = -Math.PI / 2 + (i / size) * Math.PI * 2;
+    points.push({
+      x: center.x + Math.cos(angle) * radius,
+      y: center.y + Math.sin(angle) * radius
+    });
+  }
+  return points;
+}
+
 function renderMolecule(svg, molecule, options = {}) {
   const {
-    interactive = false,
     editorKey = null,
     selectedAtomId = null,
     changedAtomIds = [],
     carbonLabels = state.carbonLabels,
-    fit = false,
-    patternId = `hex-${Math.random().toString(36).slice(2)}`
+    fit = false
   } = options;
   svg.innerHTML = "";
   svg.setAttribute("viewBox", `0 0 ${VIEW.width} ${VIEW.height}`);
-  drawHexBackground(svg, patternId);
 
   const group = svgElement("g", fit ? { transform: fitTransform(molecule) } : {});
   svg.append(group);
@@ -261,38 +247,66 @@ function renderMolecule(svg, molecule, options = {}) {
     const a = atomById(molecule, bond.a);
     const b = atomById(molecule, bond.b);
     if (!a || !b) continue;
-    const shortenA = atomNeedsLabel(a, molecule, carbonLabels) ? 15 : 2;
-    const shortenB = atomNeedsLabel(b, molecule, carbonLabels) ? 15 : 2;
-    const shorten = Math.max(shortenA, shortenB);
-    const offsets = bond.aromatic ? [0] : bond.order === 2 ? [-4.2, 4.2] : bond.order === 3 ? [-6, 0, 6] : [0];
+    const shorten = Math.max(
+      atomNeedsLabel(a, molecule, carbonLabels) ? 16 : 2,
+      atomNeedsLabel(b, molecule, carbonLabels) ? 16 : 2
+    );
+    const offsets = bond.aromatic ? [0] : bond.order === 2 ? [-4.5, 4.5] : bond.order === 3 ? [-6.5, 0, 6.5] : [0];
     for (const offset of offsets) {
-      const coords = bondLineCoordinates(a, b, offset, shorten);
       group.append(
         svgElement("line", {
-          ...coords,
+          ...bondLineCoordinates(a, b, offset, shorten),
           class: "bond",
-          "stroke-width": bond.order === 1 ? 4 : 3.2
+          "stroke-width": bond.order === 1 ? 4.5 : 3.4
         })
       );
     }
-    if (interactive) {
-      const hit = svgElement("line", {
-        x1: a.x,
-        y1: a.y,
-        x2: b.x,
-        y2: b.y,
-        class: "bond-hit",
-        "data-bond-a": bond.a,
-        "data-bond-b": bond.b,
-        "data-editor": editorKey
-      });
-      group.append(hit);
+  }
+
+  // Ghost preview: where the next atom / ring will land.
+  const preview = editorKey ? previewFor(editorKey) : null;
+  if (preview?.kind === "atom") {
+    const offsets = state.bondOrder === 2 ? [-4.5, 4.5] : state.bondOrder === 3 ? [-6.5, 0, 6.5] : [0];
+    for (const offset of offsets) {
+      group.append(
+        svgElement("line", {
+          ...bondLineCoordinates(preview.from, preview.to, offset, 10),
+          class: "ghost-bond"
+        })
+      );
     }
+    group.append(svgElement("circle", { cx: preview.to.x, cy: preview.to.y, r: 17, class: "ghost-atom" }));
+    if (preview.el !== "C" || state.carbonLabels) {
+      const label = svgElement("text", {
+        x: preview.to.x,
+        y: preview.to.y + 1,
+        class: "ghost-label",
+        fill: ELEMENTS[preview.el]?.color ?? "#172033"
+      });
+      label.textContent = preview.el;
+      group.append(label);
+    } else {
+      group.append(svgElement("circle", { cx: preview.to.x, cy: preview.to.y, r: 4, class: "carbon-dot", opacity: 0.6 }));
+    }
+  } else if (preview?.kind === "ring") {
+    const points = ringVertices(preview.center, state.ring)
+      .map((point) => `${point.x},${point.y}`)
+      .join(" ");
+    group.append(svgElement("polygon", { points, class: "ghost-ring" }));
   }
 
   for (const atom of molecule.atoms) {
     if (selectedAtomId === atom.id) {
-      group.append(svgElement("circle", { cx: atom.x, cy: atom.y, r: 25, class: "selected-ring" }));
+      group.append(svgElement("circle", { cx: atom.x, cy: atom.y, r: 24, class: "selected-ring" }));
+    } else if (preview?.hoverAtomId === atom.id) {
+      group.append(
+        svgElement("circle", {
+          cx: atom.x,
+          cy: atom.y,
+          r: 24,
+          class: `hover-ring${state.tool === "erase" ? " erase" : ""}`
+        })
+      );
     }
     if (atomNeedsLabel(atom, molecule, carbonLabels)) {
       const label = svgElement("text", {
@@ -304,63 +318,68 @@ function renderMolecule(svg, molecule, options = {}) {
       label.textContent = atom.el + (atom.charge ? (atom.charge > 0 ? "⁺" : "⁻") : "");
       group.append(label);
     } else {
-      group.append(svgElement("circle", { cx: atom.x, cy: atom.y, r: 3.6, class: "carbon-dot" }));
+      group.append(svgElement("circle", { cx: atom.x, cy: atom.y, r: 4, class: "carbon-dot" }));
     }
-    if (interactive) {
-      group.append(
-        svgElement("circle", {
-          cx: atom.x,
-          cy: atom.y,
-          r: 24,
-          class: "atom-hit",
-          "data-atom-id": atom.id,
-          "data-editor": editorKey
-        })
-      );
-    }
+  }
+}
+
+// What the ghost preview should show for an editor, based on the tool,
+// the selected atom, and where the pointer is.
+function previewFor(key) {
+  const item = editor(key);
+  const molecule = item.molecule;
+  const pointer = state.drag?.editorKey === key ? state.drag.point : state.hover?.editorKey === key ? state.hover.point : null;
+  if (!pointer) return null;
+
+  const hoverAtom = nearestAtom(molecule, pointer, 30);
+
+  if (state.tool === "ring") {
+    const center = hoverAtom
+      ? { x: hoverAtom.x, y: hoverAtom.y + (state.ring === "cyclopentane" ? 54 : BOND_LENGTH) }
+      : clampPoint(pointer, 70);
+    return { kind: "ring", center };
+  }
+  if (state.tool !== "draw") {
+    return hoverAtom ? { kind: "hover", hoverAtomId: hoverAtom.id } : null;
   }
 
-  if (state.drag?.editorKey === editorKey && state.drag.ghostPoint && state.drag.lastAtomId) {
-    const last = atomById(molecule, state.drag.lastAtomId);
-    if (last) {
-      group.append(
-        svgElement("line", {
-          x1: last.x,
-          y1: last.y,
-          x2: state.drag.ghostPoint.x,
-          y2: state.drag.ghostPoint.y,
-          class: "ghost-bond"
-        })
-      );
-    }
+  const anchorId = state.drag?.editorKey === key && state.drag.lastAtomId
+    ? state.drag.lastAtomId
+    : item.selectedAtomId;
+  const anchor = anchorId ? atomById(molecule, anchorId) : null;
+  if (!anchor) return hoverAtom ? { kind: "hover", hoverAtomId: hoverAtom.id } : null;
+  if (hoverAtom && hoverAtom.id === anchor.id && !state.drag) {
+    return { kind: "hover", hoverAtomId: anchor.id };
   }
+  const to = ghostEndpoint(anchor, pointer);
+  if (Math.hypot(to.x - anchor.x, to.y - anchor.y) < 20) return null;
+  return { kind: "atom", from: anchor, to, el: state.element, hoverAtomId: hoverAtom?.id ?? null };
 }
 
 function renderEditor(key) {
   const item = editor(key);
   const molecule = item.molecule;
   const svg = key === "start" ? $("#startCanvas") : $("#targetCanvas");
-  renderMolecule(svg, molecule, {
-    interactive: true,
-    editorKey: key,
-    selectedAtomId: item.selectedAtomId,
-    patternId: `${key}HexPattern`
-  });
+  renderMolecule(svg, molecule, { editorKey: key, selectedAtomId: item.selectedAtomId });
 
+  $(`#${key}Empty`).hidden = molecule.atoms.length > 0;
   const formula = molecule.atoms.length ? formulaString(molecule) : "—";
   $(`#${key}Formula`).textContent = subscriptFormula(formula);
   const nameInput = $(`#${key}Name`);
   if (document.activeElement !== nameInput) nameInput.value = molecule.name;
   $(`#${key}Stats`).innerHTML = molecule.atoms.length
     ? `<span><strong>${molecularWeight(molecule).toFixed(1)}</strong> g/mol</span>
-       <span><strong>${degreesUnsaturation(molecule)}</strong> DBE</span>
-       <span><strong>${molecule.atoms.length}</strong> heavy atoms</span>`
+       <span><strong>${degreesUnsaturation(molecule)}</strong> DBE</span>`
     : "<span>Empty canvas</span>";
   const groups = detectFunctionalGroups(molecule);
   $(`#${key}Groups`).innerHTML = groups.map((group) => `<span class="group-tag">${escapeHtml(group)}</span>`).join("");
   const issues = valenceIssues(molecule);
   const validation = $(`#${key}Validation`);
-  validation.textContent = issues.length ? issues[0] : "Structure looks chemically valid.";
+  validation.textContent = molecule.atoms.length
+    ? issues.length
+      ? issues[0]
+      : "✓ Valid structure"
+    : "";
   validation.classList.toggle("error", issues.length > 0);
   $(`#${key}Card`).classList.toggle("active", state.activeEditor === key);
 }
@@ -387,12 +406,12 @@ function renderDifference() {
 }
 
 function renderToolbar() {
-  $$("[data-active-editor]").forEach((button) => {
-    button.classList.toggle("active", button.dataset.activeEditor === state.activeEditor);
-  });
   $$("[data-tool]").forEach((button) => button.classList.toggle("active", button.dataset.tool === state.tool));
-  $("#atomPanel").classList.toggle("visible", state.tool === "atom");
-  $("#bondPanel").classList.toggle("visible", state.tool === "bond" || state.tool === "draw");
+  $$("[data-bond-order]").forEach((button) =>
+    button.classList.toggle("active", Number(button.dataset.bondOrder) === state.bondOrder)
+  );
+  $$("[data-atom]").forEach((button) => button.classList.toggle("active", button.dataset.atom === state.element));
+  $("#elementPanel").classList.toggle("visible", state.tool === "draw");
   $("#ringPanel").classList.toggle("visible", state.tool === "ring");
   $("#groupPanel").classList.toggle("visible", state.tool === "group");
   $("#toolHint").textContent = toolHints[state.tool];
@@ -409,14 +428,24 @@ function renderAll() {
 }
 
 function setActiveEditor(key) {
+  if (state.activeEditor === key) return;
   state.activeEditor = key;
   renderAll();
 }
 
 function setTool(tool) {
   state.tool = tool;
-  renderToolbar();
+  state.hover = null;
+  renderAll();
 }
+
+function setElement(element) {
+  state.element = element;
+  if (state.tool !== "draw") state.tool = "draw";
+  renderAll();
+}
+
+/* ---------------- pointer interaction ---------------- */
 
 function canvasPoint(event, svg) {
   const rect = svg.getBoundingClientRect();
@@ -426,7 +455,7 @@ function canvasPoint(event, svg) {
   };
 }
 
-function nearestAtom(molecule, point, maxDistance = 27) {
+function nearestAtom(molecule, point, maxDistance = 30) {
   let best = null;
   let bestDistance = Infinity;
   for (const atom of molecule.atoms) {
@@ -447,7 +476,7 @@ function distanceToSegment(point, a, b) {
   return Math.hypot(point.x - (a.x + t * dx), point.y - (a.y + t * dy));
 }
 
-function nearestBond(molecule, point, maxDistance = 13) {
+function nearestBond(molecule, point, maxDistance = 15) {
   let best = null;
   let bestDistance = Infinity;
   for (const bond of molecule.bonds) {
@@ -463,10 +492,23 @@ function nearestBond(molecule, point, maxDistance = 13) {
   return bestDistance <= maxDistance ? best : null;
 }
 
-function ensureAtomAt(molecule, point, el = "C") {
-  const existing = nearestAtom(molecule, point, 24);
-  if (existing) return existing;
-  return addAtom(molecule, el, point.x, point.y);
+// Pick what a click means: a bond wins when the click lands on the bond
+// and not right on top of an atom (bond midpoints are ~28 units from
+// each atom, inside the atom hit radius).
+function pickTarget(molecule, point) {
+  let atom = null;
+  let atomDistance = Infinity;
+  for (const candidate of molecule.atoms) {
+    const distance = Math.hypot(candidate.x - point.x, candidate.y - point.y);
+    if (distance < atomDistance) {
+      atom = candidate;
+      atomDistance = distance;
+    }
+  }
+  const bond = nearestBond(molecule, point, 14);
+  if (bond && atomDistance > 20) return { atom: null, bond };
+  if (atom && atomDistance <= 30) return { atom, bond: null };
+  return { atom: null, bond };
 }
 
 function cycleBond(bond) {
@@ -474,115 +516,255 @@ function cycleBond(bond) {
   bond.order = bond.order >= 3 ? 1 : bond.order + 1;
 }
 
-function stampRing(molecule, center, ringType) {
-  const size = ringType === "cyclopentane" ? 5 : 6;
-  const radius = size === 5 ? 46 : 52;
-  const aromatic = ringType === "benzene";
-  const ids = [];
-  for (let i = 0; i < size; i += 1) {
-    const angle = -Math.PI / 2 + (i / size) * Math.PI * 2;
-    const point = {
-      x: center.x + Math.cos(angle) * radius,
-      y: center.y + Math.sin(angle) * radius
-    };
-    const existing = nearestAtom(molecule, point, 20);
-    const atom = existing ?? addAtom(molecule, "C", point.x, point.y, { aromatic });
-    if (aromatic) {
-      atom.el = "C";
-      atom.aromatic = true;
+// Add (or connect to) the atom at the ghost endpoint of `fromAtom`.
+// Returns the atom the chain should continue from.
+function extendFrom(key, fromAtom, towardPoint) {
+  const item = editor(key);
+  const molecule = item.molecule;
+  const endpoint = ghostEndpoint(fromAtom, towardPoint);
+  const existing = nearestAtom(molecule, endpoint, 27);
+  if (existing) {
+    if (existing.id !== fromAtom.id && !bondBetween(molecule, fromAtom.id, existing.id)) {
+      addBond(molecule, fromAtom.id, existing.id, state.bondOrder);
+      markEdited(key);
     }
-    ids.push(atom.id);
+    item.selectedAtomId = existing.id;
+    return existing;
   }
-  for (let i = 0; i < size; i += 1) {
-    const order = ringType === "cyclohexene" && i === 0 ? 2 : 1;
-    addBond(molecule, ids[i], ids[(i + 1) % size], order, aromatic);
+  const created = addAtom(molecule, state.element, endpoint.x, endpoint.y);
+  addBond(molecule, fromAtom.id, created.id, state.bondOrder);
+  item.selectedAtomId = created.id;
+  markEdited(key);
+  // After attaching a heteroatom, go back to carbon so the chain can continue.
+  if (state.element !== "C") state.element = "C";
+  return created;
+}
+
+function stampRing(key, center, fuseAtom = null) {
+  const item = editor(key);
+  const molecule = item.molecule;
+  const aromatic = state.ring === "benzene";
+  const vertices = ringVertices(center, state.ring);
+  const ids = vertices.map((point, index) => {
+    if (index === 0 && fuseAtom) {
+      if (aromatic) {
+        fuseAtom.el = "C";
+        fuseAtom.aromatic = true;
+      }
+      return fuseAtom.id;
+    }
+    const existing = nearestAtom(molecule, point, 24);
+    if (existing) {
+      if (aromatic) {
+        existing.el = "C";
+        existing.aromatic = true;
+      }
+      return existing.id;
+    }
+    return addAtom(molecule, "C", point.x, point.y, { aromatic }).id;
+  });
+  for (let i = 0; i < ids.length; i += 1) {
+    const order = state.ring === "cyclohexene" && i === 0 ? 2 : 1;
+    addBond(molecule, ids[i], ids[(i + 1) % ids.length], order, aromatic);
   }
-  return ids[0];
+  item.selectedAtomId = ids[0];
+  markEdited(key);
+  keepInView(molecule);
+}
+
+// Shift a molecule back inside the canvas if an edit pushed it out.
+function keepInView(molecule) {
+  if (!molecule.atoms.length) return;
+  const xs = molecule.atoms.map((atom) => atom.x);
+  const ys = molecule.atoms.map((atom) => atom.y);
+  let dx = 0;
+  let dy = 0;
+  if (Math.min(...xs) < 34) dx = 34 - Math.min(...xs);
+  if (Math.max(...xs) > VIEW.width - 34) dx = VIEW.width - 34 - Math.max(...xs);
+  if (Math.min(...ys) < 34) dy = 34 - Math.min(...ys);
+  if (Math.max(...ys) > VIEW.height - 34) dy = VIEW.height - 34 - Math.max(...ys);
+  for (const atom of molecule.atoms) {
+    atom.x += dx;
+    atom.y += dy;
+  }
+}
+
+function eraseAt(key, point) {
+  const item = editor(key);
+  const molecule = item.molecule;
+  const { atom, bond } = pickTarget(molecule, point);
+  if (atom) {
+    removeAtom(molecule, atom.id);
+    if (item.selectedAtomId === atom.id) item.selectedAtomId = null;
+    markEdited(key);
+    return true;
+  }
+  if (bond) {
+    removeBond(molecule, bond.a, bond.b);
+    markEdited(key);
+    return true;
+  }
+  return false;
 }
 
 function handlePointerDown(event, key) {
+  if (event.button !== 0) return; // right-click is handled separately
   const svg = event.currentTarget;
   const item = editor(key);
   const molecule = item.molecule;
   const point = canvasPoint(event, svg);
-  const snapped = snapToLattice(point);
-  const atom = nearestAtom(molecule, point, 28);
-  const bond = atom ? null : nearestBond(molecule, point, 14);
+  const { atom, bond } = pickTarget(molecule, point);
   setActiveEditor(key);
   svg.setPointerCapture?.(event.pointerId);
+  state.hover = null;
 
-  state.drag = {
+  const drag = {
     editorKey: key,
     startPoint: point,
-    before: cloneForHistory(molecule),
+    point,
+    before: cloneMolecule(molecule),
     moved: false,
+    mode: null,
     lastAtomId: null,
-    ghostPoint: null,
     atomId: atom?.id ?? null,
-    bond: bond ? { a: bond.a, b: bond.b } : null
+    bond: bond ? { a: bond.a, b: bond.b } : null,
+    lastPoint: point
   };
+  state.drag = drag;
 
-  if (state.tool === "draw") {
-    if (bond && !atom) return;
-    const startAtom = atom ?? ensureAtomAt(molecule, snapped, "C");
-    item.selectedAtomId = startAtom.id;
-    state.drag.lastAtomId = startAtom.id;
+  if (state.tool === "erase") {
+    drag.mode = "erase";
+    eraseAt(key, point);
     renderAll();
     return;
   }
 
-  if (state.tool === "move" && atom) {
-    item.selectedAtomId = atom.id;
-    state.drag.lastAtomId = atom.id;
+  if (state.tool === "move") {
+    drag.mode = atom ? "move-atom" : "move-molecule";
+    if (atom) item.selectedAtomId = atom.id;
     renderAll();
     return;
   }
 
-  // Click-based tools are applied on pointerup so a drag does not accidentally edit.
+  if (state.tool === "ring") {
+    drag.mode = "stamp";
+    if (atom) {
+      const radius = state.ring === "cyclopentane" ? 54 : BOND_LENGTH;
+      stampRing(key, { x: atom.x, y: atom.y + radius }, atom);
+    } else {
+      stampRing(key, clampPoint(point, 72));
+    }
+    setTool("draw");
+    return;
+  }
+
+  if (state.tool === "group") {
+    drag.mode = "stamp";
+    const parent = atom ?? addAtom(molecule, "C", clampPoint(point).x, clampPoint(point).y);
+    const first = attachGroup(molecule, parent.id, state.group);
+    item.selectedAtomId = first?.id ?? parent.id;
+    markEdited(key);
+    keepInView(molecule);
+    setTool("draw");
+    return;
+  }
+
+  // Draw tool
+  if (bond) {
+    drag.mode = "bond";
+    return;
+  }
+  if (atom) {
+    // Click (no drag) selects or replaces; drag pulls out a new bond.
+    drag.mode = "from-atom";
+    drag.lastAtomId = atom.id;
+    return;
+  }
+  const selected = item.selectedAtomId ? atomById(molecule, item.selectedAtomId) : null;
+  if (selected && Math.hypot(point.x - selected.x, point.y - selected.y) <= BOND_LENGTH * 2.6) {
+    // Click near the highlighted atom: add the next atom in that direction.
+    drag.mode = "extend";
+    drag.lastAtomId = selected.id;
+    return;
+  }
+  // Empty space: start a new atom here; dragging sketches a chain from it.
+  const placed = clampPoint(point);
+  const created = addAtom(molecule, state.element, placed.x, placed.y);
+  item.selectedAtomId = created.id;
+  markEdited(key);
+  drag.mode = "chain";
+  drag.lastAtomId = created.id;
+  renderAll();
 }
 
 function handlePointerMove(event, key) {
-  if (!state.drag || state.drag.editorKey !== key) return;
   const svg = event.currentTarget;
+  const point = canvasPoint(event, svg);
   const item = editor(key);
   const molecule = item.molecule;
-  const point = canvasPoint(event, svg);
-  const snapped = snapToLattice(point);
-  if (Math.hypot(point.x - state.drag.startPoint.x, point.y - state.drag.startPoint.y) > 5) {
-    state.drag.moved = true;
+
+  if (!state.drag || state.drag.editorKey !== key) {
+    // Hover: update the ghost preview.
+    if (state.activeEditor === key) {
+      state.hover = { editorKey: key, point };
+      renderEditor(key);
+    }
+    return;
   }
 
-  if (state.tool === "draw" && state.drag.lastAtomId) {
-    const last = atomById(molecule, state.drag.lastAtomId);
-    if (!last) return;
-    state.drag.ghostPoint = snapped;
-    const distance = Math.hypot(snapped.x - last.x, snapped.y - last.y);
-    if (distance >= 30 && distance <= 66) {
-      const existing = nearestAtom(molecule, snapped, 24);
-      if (existing && existing.id !== last.id) {
-        const order = state.bondOrder === "cycle" ? 1 : Number(state.bondOrder);
-        addBond(molecule, last.id, existing.id, order);
-        state.drag.lastAtomId = existing.id;
-        item.selectedAtomId = existing.id;
-      } else if (!existing) {
-        const created = addAtom(molecule, "C", snapped.x, snapped.y);
-        const order = state.bondOrder === "cycle" ? 1 : Number(state.bondOrder);
-        addBond(molecule, last.id, created.id, order);
-        state.drag.lastAtomId = created.id;
-        item.selectedAtomId = created.id;
-      }
+  const drag = state.drag;
+  drag.point = point;
+  if (Math.hypot(point.x - drag.startPoint.x, point.y - drag.startPoint.y) > 6) drag.moved = true;
+
+  if (drag.mode === "erase") {
+    if (eraseAt(key, point)) renderAll();
+    return;
+  }
+
+  if (drag.mode === "move-atom") {
+    const atom = atomById(molecule, drag.atomId);
+    if (atom) {
+      const placed = clampPoint(point, 24);
+      atom.x = placed.x;
+      atom.y = placed.y;
+      renderAll();
     }
+    return;
+  }
+
+  if (drag.mode === "move-molecule") {
+    const dx = point.x - drag.lastPoint.x;
+    const dy = point.y - drag.lastPoint.y;
+    for (const atom of molecule.atoms) {
+      atom.x += dx;
+      atom.y += dy;
+    }
+    drag.lastPoint = point;
     renderAll();
     return;
   }
 
-  if (state.tool === "move" && state.drag.lastAtomId) {
-    const atom = atomById(molecule, state.drag.lastAtomId);
-    if (atom) {
-      atom.x = snapped.x;
-      atom.y = snapped.y;
-      renderAll();
+  if (drag.mode === "from-atom" || drag.mode === "extend" || drag.mode === "chain") {
+    if (!drag.moved) {
+      renderEditor(key);
+      return;
     }
+    // Sketching: every bond-length of travel commits the next atom.
+    let guard = 0;
+    while (guard < 12) {
+      guard += 1;
+      const last = atomById(molecule, drag.lastAtomId);
+      if (!last) break;
+      if (Math.hypot(point.x - last.x, point.y - last.y) < BOND_LENGTH * 0.95) break;
+      const endpoint = ghostEndpoint(last, point);
+      const existing = nearestAtom(molecule, endpoint, 27);
+      if (existing && bondBetween(molecule, last.id, existing.id)) break; // don't double back
+      const next = extendFrom(key, last, point);
+      if (next.id === last.id) break;
+      drag.lastAtomId = next.id;
+      drag.mode = "chain";
+    }
+    renderAll();
   }
 }
 
@@ -592,60 +774,96 @@ function handlePointerUp(event, key) {
   const item = editor(key);
   const molecule = item.molecule;
   const point = canvasPoint(event, event.currentTarget);
-  const snapped = snapToLattice(point);
-  const atom = nearestAtom(molecule, point, 28);
-  const bond = atom ? null : nearestBond(molecule, point, 14);
 
   if (!drag.moved) {
-    if (state.tool === "draw" && drag.bond) {
+    if (drag.mode === "bond" && drag.bond) {
       const targetBond = bondBetween(molecule, drag.bond.a, drag.bond.b);
-      if (targetBond) cycleBond(targetBond);
-    } else if (state.tool === "bond") {
-      if (bond) {
-        if (state.bondOrder === "cycle") cycleBond(bond);
-        else if (!bond.aromatic) bond.order = Number(state.bondOrder);
-      } else if (atom) {
-        if (item.selectedAtomId && item.selectedAtomId !== atom.id) {
-          const order = state.bondOrder === "cycle" ? 1 : Number(state.bondOrder);
-          addBond(molecule, item.selectedAtomId, atom.id, order);
+      if (targetBond && !targetBond.aromatic) {
+        cycleBond(targetBond);
+        markEdited(key);
+      }
+    } else if (drag.mode === "from-atom") {
+      const atom = atomById(molecule, drag.atomId);
+      if (atom) {
+        if (state.element !== atom.el) {
+          // Clicking an atom with a different element selected replaces it.
+          atom.el = state.element;
+          atom.charge = 0;
+          if (state.element !== "C" && state.element !== "N") atom.aromatic = false;
           item.selectedAtomId = atom.id;
+          markEdited(key);
         } else {
-          item.selectedAtomId = atom.id;
+          // Same element: select it for extending, or click again to stop.
+          item.selectedAtomId = item.selectedAtomId === atom.id ? null : atom.id;
         }
       }
-    } else if (state.tool === "atom") {
-      if (atom) {
-        atom.el = state.atom;
-        if (state.atom !== "C" && state.atom !== "N") atom.aromatic = false;
-        item.selectedAtomId = atom.id;
-      } else {
-        const selected = item.selectedAtomId ? atomById(molecule, item.selectedAtomId) : null;
-        const created = addAtom(molecule, state.atom, snapped.x, snapped.y);
-        if (selected && Math.hypot(selected.x - snapped.x, selected.y - snapped.y) <= 68) {
-          addBond(molecule, selected.id, created.id, 1);
-        }
-        item.selectedAtomId = created.id;
-      }
-    } else if (state.tool === "ring") {
-      item.selectedAtomId = stampRing(molecule, snapped, state.ring);
-    } else if (state.tool === "group") {
-      const parent = atom ?? ensureAtomAt(molecule, snapped, "C");
-      const first = attachGroup(molecule, parent.id, state.group);
-      item.selectedAtomId = first?.id ?? parent.id;
-    } else if (state.tool === "erase") {
-      if (atom) {
-        removeAtom(molecule, atom.id);
-        if (item.selectedAtomId === atom.id) item.selectedAtomId = null;
-      } else if (bond) {
-        removeBond(molecule, bond.a, bond.b);
-      }
-    } else if (atom) {
-      item.selectedAtomId = atom.id;
+    } else if (drag.mode === "extend") {
+      const selected = atomById(molecule, drag.lastAtomId);
+      if (selected) extendFrom(key, selected, point);
     }
   }
 
   pushHistory(key, drag.before);
   state.drag = null;
+  state.hover = { editorKey: key, point };
+  renderAll();
+}
+
+function handlePointerLeave(key) {
+  if (state.hover?.editorKey === key) {
+    state.hover = null;
+    renderEditor(key);
+  }
+}
+
+/* ---------------- tidy / clear / presets ---------------- */
+
+function tidy(key) {
+  const item = editor(key);
+  const molecule = item.molecule;
+  if (!molecule.atoms.length) return;
+  const before = cloneMolecule(molecule);
+  // Normalize bond lengths toward the standard drawing length, then center.
+  if (molecule.bonds.length) {
+    const lengths = molecule.bonds
+      .map((bond) => {
+        const a = atomById(molecule, bond.a);
+        const b = atomById(molecule, bond.b);
+        return a && b ? Math.hypot(b.x - a.x, b.y - a.y) : 0;
+      })
+      .filter(Boolean);
+    const average = lengths.reduce((sum, value) => sum + value, 0) / lengths.length;
+    const scale = Math.max(0.55, Math.min(1.7, BOND_LENGTH / (average || BOND_LENGTH)));
+    const cx = molecule.atoms.reduce((sum, atom) => sum + atom.x, 0) / molecule.atoms.length;
+    const cy = molecule.atoms.reduce((sum, atom) => sum + atom.y, 0) / molecule.atoms.length;
+    for (const atom of molecule.atoms) {
+      atom.x = cx + (atom.x - cx) * scale;
+      atom.y = cy + (atom.y - cy) * scale;
+    }
+  }
+  const xs = molecule.atoms.map((atom) => atom.x);
+  const ys = molecule.atoms.map((atom) => atom.y);
+  const dx = VIEW.width / 2 - (Math.min(...xs) + Math.max(...xs)) / 2;
+  const dy = VIEW.height / 2 - (Math.min(...ys) + Math.max(...ys)) / 2;
+  for (const atom of molecule.atoms) {
+    atom.x += dx;
+    atom.y += dy;
+  }
+  keepInView(molecule);
+  pushHistory(key, before);
+  renderAll();
+}
+
+function clearEditor(key) {
+  const item = editor(key);
+  const before = cloneMolecule(item.molecule);
+  item.molecule.atoms = [];
+  item.molecule.bonds = [];
+  item.molecule.name = key === "start" ? "Starting compound" : "Target compound";
+  item.nameCustom = false;
+  item.selectedAtomId = null;
+  pushHistory(key, before);
+  setActiveEditor(key);
   renderAll();
 }
 
@@ -654,59 +872,30 @@ function buildAtomPalette() {
   $("#atomPalette").innerHTML = atoms
     .map(
       (el) =>
-        `<button type="button" class="atom-chip ${el === state.atom ? "active" : ""}" data-atom="${el}" style="color:${ELEMENTS[el].color}" title="${ELEMENTS[el].name}">${el}</button>`
+        `<button type="button" class="atom-chip ${el === state.element ? "active" : ""}" data-atom="${el}" style="color:${ELEMENTS[el].color}" title="${ELEMENTS[el].name}">${el}</button>`
     )
     .join("");
   $$("[data-atom]").forEach((button) => {
-    button.addEventListener("click", () => {
-      state.atom = button.dataset.atom;
-      $$("[data-atom]").forEach((item) => item.classList.toggle("active", item === button));
-    });
+    button.addEventListener("click", () => setElement(button.dataset.atom));
   });
 }
 
-function renderPresets(filter = "") {
-  const query = filter.trim().toLowerCase();
-  const matches = PRESETS.filter(
-    (preset) => !query || `${preset.name} ${preset.tags}`.toLowerCase().includes(query)
-  );
-  $("#presetList").innerHTML = matches.length
-    ? matches
-        .map((preset) => {
-          const molecule = preset.build();
-          return `<button type="button" class="preset-button" data-preset="${preset.id}">
-            <span><strong>${escapeHtml(preset.name)}</strong><small>${escapeHtml(preset.tags)}</small></span>
-            <span>${subscriptFormula(formulaString(molecule))}</span>
-          </button>`;
-        })
-        .join("")
-    : '<p class="hint">No preset matches that search.</p>';
-  $$("[data-preset]").forEach((button) => {
-    button.addEventListener("click", () => {
-      const molecule = presetById(button.dataset.preset);
-      setMolecule(state.activeEditor, molecule);
-      toast(`${molecule.name} loaded into the ${state.activeEditor} canvas.`);
-    });
-  });
-}
-
-function renderExamples() {
-  $("#exampleStrip").innerHTML = EXAMPLE_ROUTES.map(
-    (example) => `<button type="button" class="example-button" data-example="${example.id}">
-      <strong>${escapeHtml(example.title)}</strong>
-      <small>${escapeHtml(example.detail)}</small>
-    </button>`
+function buildPresetSelects() {
+  const options = PRESETS.map(
+    (preset) => `<option value="${preset.id}">${escapeHtml(preset.name)} · ${subscriptFormula(formulaString(preset.build()))}</option>`
   ).join("");
-  $$("[data-example]").forEach((button) => {
-    button.addEventListener("click", () => {
-      const example = EXAMPLE_ROUTES.find((item) => item.id === button.dataset.example);
-      setMolecule("start", presetById(example.start));
-      setMolecule("target", presetById(example.target));
-      state.routeResult = null;
-      renderRoutePlaceholder();
-      toast("Example loaded. Run the planner when ready.");
+  for (const key of ["start", "target"]) {
+    const select = $(`#${key}Preset`);
+    select.innerHTML = `<option value="">Load compound…</option>${options}`;
+    select.addEventListener("change", () => {
+      if (!select.value) return;
+      const molecule = presetById(select.value);
+      setActiveEditor(key);
+      setMolecule(key, molecule);
+      toast(`${molecule.name} loaded into the ${key === "start" ? "starting" : "target"} canvas.`);
+      select.value = "";
     });
-  });
+  }
 }
 
 function renderReactionLibrary() {
@@ -719,20 +908,14 @@ function renderReactionLibrary() {
   ).join("");
 }
 
+/* ---------------- route results ---------------- */
+
 function renderRoutePlaceholder() {
   $("#routeSection").innerHTML = `<div class="route-empty">
     <div class="route-empty-icon">⬡</div>
     <h2>Your route will appear here</h2>
-    <p>Try an example above, edit either structure, then run the planner. Each step shows the intermediate, reagents, course level, and why that reaction works.</p>
+    <p>Draw or load both compounds, then run the planner. Each step shows the intermediate, reagents, course level, and why that reaction works.</p>
   </div>`;
-  $("#inspectorTitle").textContent = "Route logic";
-  $("#inspectorContent").innerHTML = `<p>The planner compares carbon count, formula, functional groups, bond orders, and exact molecular graph structure.</p>
-    <ul class="check-list">
-      <li>Only Orgo I/II named reactions</li>
-      <li>Exact target graph match</li>
-      <li>Selectivity cautions included</li>
-      <li>No black-box reagent guesses</li>
-    </ul>`;
 }
 
 function routeSummaryText(route) {
@@ -773,14 +956,6 @@ function renderRouteResult() {
         <p>${closest ? `After ${closest.steps.length} step${closest.steps.length === 1 ? "" : "s"}, the closest structure was ${subscriptFormula(formulaString(closest.molecule))} with ${detectFunctionalGroups(closest.molecule).join(", ") || "no detected functional group"}.` : "No intermediate was generated."}</p>
         <p>Try increasing max steps, simplifying one structure, checking valence warnings, or choosing a target reachable by common functional-group interconversions and one-carbon homologation.</p>
       </div>`;
-    $("#inspectorTitle").textContent = "Why no route?";
-    $("#inspectorContent").innerHTML = `<p>The search is exact about structure but intentionally limited to undergraduate reactions and common methyl/ethyl carbon-building steps.</p>
-      <ul class="check-list">
-        <li>Check disconnected fragments</li>
-        <li>Check aromatic vs. Kekulé drawing</li>
-        <li>Increase max steps for longer routes</li>
-        <li>Try a preset to verify the planner</li>
-      </ul>`;
     return;
   }
 
@@ -800,7 +975,7 @@ function renderRouteResult() {
           return `<article class="route-step">
             <div class="step-number">${index + 1}</div>
             <div class="intermediate-card">
-              <svg class="route-molecule" data-step-index="${index}" viewBox="0 0 640 420" aria-label="${escapeHtml(intermediateName)} structure"></svg>
+              <svg class="route-molecule" data-step-index="${index}" viewBox="0 0 640 340" aria-label="${escapeHtml(intermediateName)} structure"></svg>
               <footer><strong>${escapeHtml(intermediateName)}</strong><span>${subscriptFormula(formulaString(step.molecule))} · ${detectFunctionalGroups(step.molecule).join(", ")}</span></footer>
             </div>
             <div class="step-details">
@@ -819,7 +994,7 @@ function renderRouteResult() {
       <div>
         <span class="eyebrow">Synthesis path found</span>
         <h2>${escapeHtml(start.name)} → ${escapeHtml(target.name)}</h2>
-        <p>${route.length} named Orgo I/II step${route.length === 1 ? "" : "s"}. Highlighted atoms mark the main structural change in each intermediate.</p>
+        <p>${route.length} named Orgo I/II step${route.length === 1 ? "" : "s"}. Highlighted atoms mark the main structural change in each intermediate. Stereochemistry is not encoded yet, so wedge/dash outcomes still need a separate check.</p>
       </div>
       <div class="route-meta">
         <span>${result.expansions.toLocaleString()} states explored</span>
@@ -839,8 +1014,7 @@ function renderRouteResult() {
     renderMolecule(svg, step.molecule, {
       changedAtomIds: step.changedAtomIds,
       carbonLabels: false,
-      fit: true,
-      patternId: `routeHex-${svg.dataset.stepIndex}-${state.activeRouteIndex}`
+      fit: true
     });
   });
   $$("[data-route-index]").forEach((button) => {
@@ -879,16 +1053,6 @@ function renderRouteResult() {
     link.click();
     URL.revokeObjectURL(url);
   });
-
-  $("#inspectorTitle").textContent = "Route confidence";
-  $("#inspectorContent").innerHTML = `<p>The final intermediate is graph-isomorphic to your target: same atoms, connectivity, bond orders, aromaticity, and implicit hydrogens.</p>
-    <ul class="check-list">
-      <li>${route.length} step${route.length === 1 ? "" : "s"} in selected route</li>
-      <li>${[...new Set(route.map((step) => step.course))].join(" + ") || "No reaction needed"}</li>
-      <li>Reagents shown for every step</li>
-      <li>Regio/stereo cautions flagged</li>
-    </ul>
-    <p>Stereochemistry is not encoded in this version, so wedge/dash outcomes still need a separate check.</p>`;
 }
 
 function runPlanner() {
@@ -936,7 +1100,7 @@ function runPlanner() {
 function undo() {
   const item = editor();
   if (!item.undo.length) return;
-  item.redo.push(cloneForHistory(item.molecule));
+  item.redo.push(cloneMolecule(item.molecule));
   item.molecule = item.undo.pop();
   item.selectedAtomId = null;
   renderAll();
@@ -945,35 +1109,37 @@ function undo() {
 function redo() {
   const item = editor();
   if (!item.redo.length) return;
-  item.undo.push(cloneForHistory(item.molecule));
+  item.undo.push(cloneMolecule(item.molecule));
   item.molecule = item.redo.pop();
   item.selectedAtomId = null;
   renderAll();
 }
 
+/* ---------------- setup ---------------- */
+
 function initialize() {
+  centerMolecule(editor("start").molecule);
+  centerMolecule(editor("target").molecule);
   buildAtomPalette();
-  renderPresets();
-  renderExamples();
+  buildPresetSelects();
   renderReactionLibrary();
+  renderRoutePlaceholder();
   renderAll();
 
-  $$("[data-active-editor]").forEach((button) => {
-    button.addEventListener("click", () => setActiveEditor(button.dataset.activeEditor));
-  });
   $$("[data-tool]").forEach((button) => {
     button.addEventListener("click", () => setTool(button.dataset.tool));
   });
-  $$("#bondPalette [data-bond-order]").forEach((button) => {
+  $$("[data-bond-order]").forEach((button) => {
     button.addEventListener("click", () => {
-      state.bondOrder = button.dataset.bondOrder;
-      $$("#bondPalette [data-bond-order]").forEach((item) => item.classList.toggle("active", item === button));
+      state.bondOrder = Number(button.dataset.bondOrder);
+      renderAll();
     });
   });
   $$("#ringPalette [data-ring]").forEach((button) => {
     button.addEventListener("click", () => {
       state.ring = button.dataset.ring;
       $$("#ringPalette [data-ring]").forEach((item) => item.classList.toggle("active", item === button));
+      renderAll();
     });
   });
   $$("#groupPalette [data-group]").forEach((button) => {
@@ -988,29 +1154,35 @@ function initialize() {
     svg.addEventListener("pointerdown", (event) => handlePointerDown(event, key));
     svg.addEventListener("pointermove", (event) => handlePointerMove(event, key));
     svg.addEventListener("pointerup", (event) => handlePointerUp(event, key));
+    svg.addEventListener("pointerleave", () => handlePointerLeave(key));
     svg.addEventListener("pointercancel", () => {
       state.drag = null;
       renderAll();
     });
-    $(`#${key}Card`).addEventListener("click", () => setActiveEditor(key));
-    $(`#${key}Name`).addEventListener("input", (event) => {
-      editor(key).molecule.name = event.target.value || (key === "start" ? "Starting compound" : "Target compound");
-      renderDifference();
+    svg.addEventListener("contextmenu", (event) => {
+      event.preventDefault();
+      const item = editor(key);
+      const before = cloneMolecule(item.molecule);
+      setActiveEditor(key);
+      if (eraseAt(key, canvasPoint(event, svg))) {
+        pushHistory(key, before);
+        renderAll();
+      }
     });
+    $(`#${key}Card`).addEventListener("pointerdown", () => setActiveEditor(key));
+    $(`#${key}Name`).addEventListener("input", (event) => {
+      editor(key).nameCustom = true;
+      editor(key).molecule.name = event.target.value || (key === "start" ? "Starting compound" : "Target compound");
+    });
+    $(`#${key}Tidy`).addEventListener("click", () => {
+      setActiveEditor(key);
+      tidy(key);
+    });
+    $(`#${key}Clear`).addEventListener("click", () => clearEditor(key));
   }
 
-  $("#presetSearch").addEventListener("input", (event) => renderPresets(event.target.value));
   $("#undoButton").addEventListener("click", undo);
   $("#redoButton").addEventListener("click", redo);
-  $("#clearButton").addEventListener("click", () => {
-    commit(state.activeEditor, (molecule) => {
-      molecule.atoms = [];
-      molecule.bonds = [];
-      molecule.name = state.activeEditor === "start" ? "Starting compound" : "Target compound";
-    });
-    editor().selectedAtomId = null;
-    renderAll();
-  });
   $("#carbonLabels").addEventListener("change", (event) => {
     state.carbonLabels = event.target.checked;
     renderAll();
@@ -1022,6 +1194,13 @@ function initialize() {
     setMolecule("target", start);
     state.routeResult = null;
     renderRoutePlaceholder();
+  });
+  $("#copyButton").addEventListener("click", () => {
+    setMolecule("target", editor("start").molecule);
+    setActiveEditor("target");
+    state.routeResult = null;
+    renderRoutePlaceholder();
+    toast("Starting compound copied to the target. Edit what changes.");
   });
   $("#findRouteButton").addEventListener("click", runPlanner);
   $("#libraryButton").addEventListener("click", () => $("#libraryDialog").showModal());
@@ -1056,18 +1235,30 @@ function initialize() {
       redo();
       return;
     }
-    if (event.key === "Tab") {
-      event.preventDefault();
-      setActiveEditor(state.activeEditor === "start" ? "target" : "start");
+    if (event.key === "Escape") {
+      editor().selectedAtomId = null;
+      state.hover = null;
+      renderAll();
       return;
     }
-    const shortcuts = { d: "draw", a: "atom", b: "bond", r: "ring", g: "group", v: "move", e: "erase" };
-    if (shortcuts[key]) setTool(shortcuts[key]);
+    if (event.key === "Delete" || event.key === "Backspace") {
+      const item = editor();
+      if (item.selectedAtomId) {
+        event.preventDefault();
+        const before = cloneMolecule(item.molecule);
+        removeAtom(item.molecule, item.selectedAtomId);
+        item.selectedAtomId = null;
+        markEdited(state.activeEditor);
+        pushHistory(state.activeEditor, before);
+        renderAll();
+      }
+      return;
+    }
+    const shortcuts = { d: "draw", r: "ring", g: "group", e: "erase", v: "move" };
+    if (shortcuts[key] && !event.metaKey && !event.ctrlKey && !event.altKey) setTool(shortcuts[key]);
     if (["1", "2", "3"].includes(key)) {
-      state.bondOrder = key;
-      $$("#bondPalette [data-bond-order]").forEach((button) =>
-        button.classList.toggle("active", button.dataset.bondOrder === key)
-      );
+      state.bondOrder = Number(key);
+      renderAll();
     }
   });
 }
