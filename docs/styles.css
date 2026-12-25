@@ -657,9 +657,26 @@ a { color: inherit; }
 .toast.visible { opacity: 1; transform: translate(-50%, 0); }
 
 /* ---------- molecule drawing ---------- */
+.molecule-canvas .hex-cell { fill: none; stroke: #e9e1cf; stroke-width: 1.2; pointer-events: none; }
+.molecule-canvas .lattice-dot { fill: #d9cfb6; pointer-events: none; }
+.molecule-canvas .add-handle {
+  fill: rgba(8,127,122,.10);
+  stroke: rgba(8,127,122,.65);
+  stroke-width: 2;
+  stroke-dasharray: 4 4;
+  pointer-events: none;
+}
+.molecule-canvas .add-handle.near { fill: rgba(8,127,122,.28); stroke: var(--teal); }
+.molecule-canvas .add-handle-plus {
+  font: 800 17px Inter, ui-sans-serif, system-ui, sans-serif;
+  fill: var(--teal-dark);
+  text-anchor: middle;
+  dominant-baseline: central;
+  pointer-events: none;
+}
 .molecule-canvas .bond { stroke: #26324a; stroke-linecap: round; }
 .molecule-canvas .atom-label {
-  font: 850 26px Inter, ui-sans-serif, system-ui, sans-serif;
+  font: 850 24px Inter, ui-sans-serif, system-ui, sans-serif;
   text-anchor: middle;
   dominant-baseline: central;
   paint-order: stroke;

@@ -9,8 +9,8 @@ OrgoPath Studio is a desktop-first organic synthesis designer built by Charles W
 ## What it does
 
 - Draw starting and target compounds on two large side-by-side canvases — no side panels, one toolbar.
-- Click to place an atom, then keep clicking to grow the chain in that direction (a dashed preview shows where the next atom lands), or drag to sketch a whole skeleton. Bonds snap to clean angles.
-- Pick an element and click an atom to replace it; click a bond to cycle its order; stamp rings and attach common functional groups; right-click to delete.
+- Atoms snap to the corners of a hexagonal background grid. Click a + handle around an atom (or click in a direction) to add the next atom and keep clicking to grow the chain; dragging previews and adds one atom only, never a whole chain by accident.
+- Pick an element (or press C/O/N/S/P/F/I/B/L) and click an atom to replace it; click a bond to cycle its order; stamp rings and attach common functional groups; right-click to delete. Terminal groups are inferred in the drawing: an oxygen on a carbon reads –OH, an amine reads –NH₂, a carbonyl oxygen stays O.
 - Load 40+ preset compounds from the dropdown under either canvas, or copy the starting compound to the target and edit what changes.
 - See formula, molecular weight, degrees of unsaturation, detected functional groups, and valence warnings update live.
 - Search for a synthesis route using only named Orgo I and Orgo II transformations.

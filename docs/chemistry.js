@@ -386,10 +386,10 @@ function angleAwayFromNeighbors(mol, atom) {
   const ns = neighbors(mol, atom.id);
   if (!ns.length) return -Math.PI / 2;
   const occupied = ns.map(({ atom: other }) => Math.atan2(other.y - atom.y, other.x - atom.x));
-  let bestAngle = 0;
+  let bestAngle = -Math.PI / 2;
   let bestScore = -Infinity;
-  for (let i = 0; i < 24; i += 1) {
-    const angle = (i / 24) * Math.PI * 2;
+  for (let i = 0; i < 6; i += 1) {
+    const angle = Math.PI / 6 + (i / 6) * Math.PI * 2;
     const minDistance = Math.min(
       ...occupied.map((other) => {
         const diff = Math.abs(((angle - other + Math.PI * 3) % (Math.PI * 2)) - Math.PI);
@@ -404,7 +404,7 @@ function angleAwayFromNeighbors(mol, atom) {
   return bestAngle;
 }
 
-export function placeNear(mol, parent, distance = 46, preferredAngle = null) {
+export function placeNear(mol, parent, distance = 54, preferredAngle = null) {
   const angle = preferredAngle ?? angleAwayFromNeighbors(mol, parent);
   return {
     x: parent.x + Math.cos(angle) * distance,
@@ -415,7 +415,7 @@ export function placeNear(mol, parent, distance = 46, preferredAngle = null) {
 
 export function attachAtom(mol, parentId, el, order = 1, options = {}) {
   const parent = atomById(mol, parentId);
-  const pos = placeNear(mol, parent, options.distance ?? 46, options.angle ?? null);
+  const pos = placeNear(mol, parent, options.distance ?? 54, options.angle ?? null);
   const atom = addAtom(mol, el, pos.x, pos.y, options);
   addBond(mol, parentId, atom.id, order, Boolean(options.aromaticBond));
   return atom;
@@ -426,7 +426,7 @@ export function attachAlkyl(mol, parentId, carbons = 1, order = 1) {
   let angle = angleAwayFromNeighbors(mol, parent);
   let first = null;
   for (let i = 0; i < carbons; i += 1) {
-    const pos = placeNear(mol, parent, 46, angle);
+    const pos = placeNear(mol, parent, 54, angle);
     const atom = addAtom(mol, "C", pos.x, pos.y);
     addBond(mol, parent.id, atom.id, i === 0 ? order : 1);
     if (!first) first = atom;
@@ -484,13 +484,25 @@ export function attachGroup(mol, parentId, group) {
 
 // ---------- Preset construction ----------
 
-function chainMolecule(name, carbons, options = {}) {
+function shiftNewAtoms(mol, beforeIds, first, targetX, targetY) {
+      if (!first) return;
+      const dx = targetX - first.x;
+      const dy = targetY - first.y;
+      for (const atom of mol.atoms) {
+        if (!beforeIds.has(atom.id)) {
+          atom.x += dx;
+          atom.y += dy;
+        }
+      }
+    }
+
+    function chainMolecule(name, carbons, options = {}) {
   const mol = makeMolecule(name);
-  const spacing = 48;
+  const spacing = 46.77; // 54 * cos(30°): chain bonds sit on the hex lattice
   const startX = 320 - ((carbons - 1) * spacing) / 2;
   const ids = [];
   for (let i = 0; i < carbons; i += 1) {
-    const atom = addAtom(mol, "C", startX + i * spacing, 210 + (i % 2 ? -24 : 24));
+    const atom = addAtom(mol, "C", startX + i * spacing, 170 + (i % 2 ? -13.5 : 13.5));
     ids.push(atom.id);
     if (i) addBond(mol, ids[i - 1], atom.id, options.bondOrders?.[i - 1] ?? 1);
   }
@@ -500,18 +512,14 @@ function chainMolecule(name, carbons, options = {}) {
     if (sub.group) {
       const before = new Set(mol.atoms.map((atom) => atom.id));
       attachGroup(mol, parent.id, sub.group);
-      // Nudge the first new atom toward the requested side for a cleaner preset.
       const first = mol.atoms.find((atom) => !before.has(atom.id));
-      if (first) {
-        first.x = parent.x + Math.cos(angle) * 46;
-        first.y = parent.y + Math.sin(angle) * 46;
-      }
+      shiftNewAtoms(mol, before, first, parent.x + Math.cos(angle) * 54, parent.y + Math.sin(angle) * 54);
     } else {
       const atom = addAtom(
         mol,
         sub.el,
-        parent.x + Math.cos(angle) * 46,
-        parent.y + Math.sin(angle) * 46,
+        parent.x + Math.cos(angle) * 54,
+        parent.y + Math.sin(angle) * 54,
         sub.options ?? {}
       );
       addBond(mol, parent.id, atom.id, sub.order ?? 1);
@@ -524,7 +532,7 @@ function chainMolecule(name, carbons, options = {}) {
 
 function ringMolecule(name, size = 6, options = {}) {
   const mol = makeMolecule(name);
-  const radius = options.radius ?? 76;
+  const radius = options.radius ?? 54;
   const ids = [];
   for (let i = 0; i < size; i += 1) {
     const angle = -Math.PI / 2 + (i / size) * Math.PI * 2;
@@ -532,7 +540,7 @@ function ringMolecule(name, size = 6, options = {}) {
       mol,
       "C",
       320 + Math.cos(angle) * radius,
-      210 + Math.sin(angle) * radius,
+      170 + Math.sin(angle) * radius,
       { aromatic: Boolean(options.aromatic) }
     );
     ids.push(atom.id);
@@ -543,25 +551,22 @@ function ringMolecule(name, size = 6, options = {}) {
   }
   for (const sub of options.substituents ?? []) {
     const parent = atomById(mol, ids[sub.at]);
-    const angle = Math.atan2(parent.y - 210, parent.x - 320);
+    const angle = Math.atan2(parent.y - 170, parent.x - 320);
     if (sub.group) {
       const before = new Set(mol.atoms.map((atom) => atom.id));
       attachGroup(mol, parent.id, sub.group);
       const first = mol.atoms.find((atom) => !before.has(atom.id));
-      if (first) {
-        first.x = parent.x + Math.cos(angle) * 46;
-        first.y = parent.y + Math.sin(angle) * 46;
-      }
+      shiftNewAtoms(mol, before, first, parent.x + Math.cos(angle) * 54, parent.y + Math.sin(angle) * 54);
     } else if (sub.chain) {
+      const before = new Set(mol.atoms.map((atom) => atom.id));
       const first = attachAlkyl(mol, parent.id, sub.chain);
-      first.x = parent.x + Math.cos(angle) * 46;
-      first.y = parent.y + Math.sin(angle) * 46;
+      shiftNewAtoms(mol, before, first, parent.x + Math.cos(angle) * 54, parent.y + Math.sin(angle) * 54);
     } else {
       const atom = addAtom(
         mol,
         sub.el,
-        parent.x + Math.cos(angle) * 46,
-        parent.y + Math.sin(angle) * 46,
+        parent.x + Math.cos(angle) * 54,
+        parent.y + Math.sin(angle) * 54,
         sub.options ?? {}
       );
       addBond(mol, parent.id, atom.id, sub.order ?? 1);
@@ -576,7 +581,7 @@ function esterMolecule(name, acylCarbons, alkoxyCarbons) {
     substituents: [{ at: acylCarbons - 1, el: "O", order: 2, angle: -Math.PI / 2 }]
   });
   const carbonyl = mol.atoms.filter((atom) => atom.el === "C").at(-1);
-  const oxygen = attachAtom(mol, carbonyl.id, "O", 1, { angle: Math.PI / 3 });
+  const oxygen = attachAtom(mol, carbonyl.id, "O", 1, { angle: Math.PI / 6 });
   attachAlkyl(mol, oxygen.id, alkoxyCarbons);
   return mol;
 }
@@ -612,7 +617,7 @@ export const PRESETS = [
   { id: "benzene", name: "Benzene", tags: "arene aromatic", build: () => ringMolecule("Benzene", 6, { aromatic: true }) },
   { id: "toluene", name: "Toluene", tags: "arene methylbenzene", build: () => ringMolecule("Toluene", 6, { aromatic: true, substituents: [{ at: 0, chain: 1 }] }) },
   { id: "ethylbenzene", name: "Ethylbenzene", tags: "arene", build: () => ringMolecule("Ethylbenzene", 6, { aromatic: true, substituents: [{ at: 0, chain: 2 }] }) },
-  { id: "styrene", name: "Styrene", tags: "arene alkene vinylbenzene", build: () => ringMolecule("Styrene", 6, { aromatic: true, substituents: [{ at: 0, el: "C", extra: (mol, atom) => { const next = attachAtom(mol, atom.id, "C", 2); next.x += 34; next.y -= 24; } }] }) },
+  { id: "styrene", name: "Styrene", tags: "arene alkene vinylbenzene", build: () => ringMolecule("Styrene", 6, { aromatic: true, substituents: [{ at: 0, el: "C", extra: (mol, atom) => { attachAtom(mol, atom.id, "C", 2); } }] }) },
   { id: "phenol", name: "Phenol", tags: "arene alcohol", build: () => ringMolecule("Phenol", 6, { aromatic: true, substituents: [{ at: 0, el: "O" }] }) },
   { id: "aniline", name: "Aniline", tags: "arene amine", build: () => ringMolecule("Aniline", 6, { aromatic: true, substituents: [{ at: 0, el: "N" }] }) },
   { id: "nitrobenzene", name: "Nitrobenzene", tags: "arene nitro", build: () => ringMolecule("Nitrobenzene", 6, { aromatic: true, substituents: [{ at: 0, group: "NO2" }] }) },
@@ -994,7 +999,7 @@ export function generateTransformations(input) {
       },
       (mol) => {
         bondBetween(mol, a.id, b.id).order = 1;
-        const carbon = addAtom(mol, "C", (a.x + b.x) / 2, (a.y + b.y) / 2 - 46);
+        const carbon = addAtom(mol, "C", (a.x + b.x) / 2, (a.y + b.y) / 2 - 47);
         addBond(mol, a.id, carbon.id, 1);
         addBond(mol, b.id, carbon.id, 1);
         return [carbon.id];

@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="OrgoPath Studio is an organic synthesis designer with a simple structure editor and an Orgo I/II reaction-path planner.">
   <title>OrgoPath Studio | Organic Synthesis Designer</title>
-  <link rel="stylesheet" href="styles.css?v=simple-editor-1">
+  <link rel="stylesheet" href="styles.css?v=hex-editor-1">
 </head>
 <body>
   <div class="app-shell">
@@ -106,7 +106,7 @@
           </header>
           <div class="canvas-wrap">
             <svg id="startCanvas" class="molecule-canvas" viewBox="0 0 640 340" role="application" aria-label="Starting compound structure editor"></svg>
-            <div class="canvas-empty" id="startEmpty" hidden>Click anywhere to place your first atom,<br>or load a compound below.</div>
+            <div class="canvas-empty" id="startEmpty" hidden>Click a hexagon corner to place your first atom,<br>or load a compound below.</div>
           </div>
           <footer>
             <div class="editor-meta">
@@ -140,7 +140,7 @@
           </header>
           <div class="canvas-wrap">
             <svg id="targetCanvas" class="molecule-canvas" viewBox="0 0 640 340" role="application" aria-label="Target compound structure editor"></svg>
-            <div class="canvas-empty" id="targetEmpty" hidden>Click anywhere to place your first atom,<br>or load a compound below.</div>
+            <div class="canvas-empty" id="targetEmpty" hidden>Click a hexagon corner to place your first atom,<br>or load a compound below.</div>
           </div>
           <footer>
             <div class="editor-meta">
@@ -207,18 +207,18 @@
       <button type="button" class="icon-button" data-close-dialog aria-label="Close help">×</button>
     </div>
     <div class="help-grid">
-      <article><strong>Build a chain by clicking</strong><p>Click empty space to place an atom. A dashed preview then follows your mouse — click again to add the next atom in that direction, and keep clicking to grow the chain. Press Esc or click the highlighted atom to stop.</p></article>
-      <article><strong>Or drag</strong><p>Drag from any atom to pull out a new bond, or drag across the canvas to sketch a whole chain in one motion. Bonds snap to clean angles automatically.</p></article>
-      <article><strong>Change an atom</strong><p>Pick an element in the toolbar (O, N, Br…), then click an atom to turn it into that element. Dragging from an atom instead attaches the new element to it.</p></article>
+      <article><strong>Build a chain by clicking</strong><p>Atoms sit on the corners of the hexagonal background. Click a corner to place an atom — + handles appear on the free corners around it. Click a handle (or click in a direction) to add the next atom, and keep clicking to grow the chain. Press Esc or click the highlighted atom to stop. Double-click an atom to add a carbon instantly.</p></article>
+      <article><strong>Dragging adds one atom</strong><p>Drag from any atom to preview a new bond and release to place it. A drag never adds a whole chain by accident.</p></article>
+      <article><strong>Change an atom</strong><p>Pick an element in the toolbar (O, N, Br…), then click an atom to turn it into that element. Dragging from an atom, or clicking a + handle, attaches the new element instead. Terminal groups are labelled automatically — an oxygen on a carbon reads –OH, an amine reads –NH₂.</p></article>
       <article><strong>Bond orders</strong><p>Choose —, =, or ≡ in the toolbar for the next bond you draw, or simply click an existing bond to cycle single → double → triple.</p></article>
       <article><strong>Rings and groups</strong><p>Ring stamps a benzene or cycloalkane ring where you click (click an atom to fuse the ring onto it). Group attaches –OH, –CO₂H, –C≡N and friends to the atom you click.</p></article>
       <article><strong>Fix mistakes</strong><p>Right-click anything to delete it, use Erase to click or drag over atoms and bonds, Delete removes the highlighted atom, and Ctrl/⌘ Z undoes. Tidy re-centers a structure that drifted off.</p></article>
       <article><strong>Start from a known compound</strong><p>Use “Load compound…” under either canvas to drop in a preset, then edit it. The ⧉ button copies your starting compound to the target so you only have to change what differs.</p></article>
-      <article><strong>Shortcuts</strong><p>D draw · R ring · G group · E erase · V move · 1/2/3 bond order · Esc stop extending · Ctrl/⌘ Z undo.</p></article>
+      <article><strong>Shortcuts</strong><p>D draw · R ring · G group · E erase · V move · C/O/N/S/P/F/I/B/L pick element (B = Br, L = Cl) · 1/2/3 bond order · Esc stop · Ctrl/⌘ Z undo.</p></article>
     </div>
   </dialog>
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
-  <script type="module" src="app.js?v=simple-editor-1"></script>
+  <script type="module" src="app.js?v=hex-editor-1"></script>
 </body>
 </html>
